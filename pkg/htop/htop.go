@@ -16,26 +16,26 @@ const (
 	procStatFile = "/proc/stat"
 )
 
-// noCPU marks an unused entry in coreStruct.cpus.
-const noCPU = -1
+// NoCPU marks an unused entry in coreStruct.CPUs.
+const NoCPU = -1
 
-// coreStruct is a physical core. With SMT off only cpus[0] is used and
-// cpus[1] is noCPU.
+// coreStruct is a physical core. With SMT off only CPUs[0] is used and
+// CPUs[1] is NoCPU.
 type coreStruct struct {
-	id   int
-	cpus [2]int
+	ID   int
+	CPUs [2]int
 }
 
-// ccdStruct is a set of cores sharing an L3 cache; id is the L3 cache id.
+// ccdStruct is a set of cores sharing an L3 cache; ID is the L3 cache id.
 type ccdStruct struct {
-	id    int
-	cores []coreStruct
+	ID    int
+	Cores []coreStruct
 }
 
 // nodeStruct is a NUMA node.
 type nodeStruct struct {
-	id   int
-	ccds []ccdStruct
+	ID   int
+	CCDs []ccdStruct
 }
 
 type TopologyStruct struct {
@@ -98,13 +98,13 @@ func GetTopology() TopologyStruct {
 func DumpTopology() {
 	fmt.Printf("topology: nodes=%d smt=%t\n", len(topology.Nodes), topology.SMTon)
 	for _, node := range topology.Nodes {
-		fmt.Printf("node %d: ccds=%d\n", node.id, len(node.ccds))
-		for _, ccd := range node.ccds {
-			fmt.Printf("  ccd %d: cores=%d\n", ccd.id, len(ccd.cores))
-			for _, core := range ccd.cores {
-				fmt.Printf("    core %d: cpus=%d", core.id, core.cpus[0])
-				if core.cpus[1] != noCPU {
-					fmt.Printf(",%d", core.cpus[1])
+		fmt.Printf("node %d: ccds=%d\n", node.ID, len(node.CCDs))
+		for _, ccd := range node.CCDs {
+			fmt.Printf("  ccd %d: cores=%d\n", ccd.ID, len(ccd.Cores))
+			for _, core := range ccd.Cores {
+				fmt.Printf("    core %d: cpus=%d", core.ID, core.CPUs[0])
+				if core.CPUs[1] != NoCPU {
+					fmt.Printf(",%d", core.CPUs[1])
 				}
 				fmt.Println()
 			}
@@ -148,17 +148,17 @@ func readTopology(root string) (TopologyStruct, error) {
 		if len(cpus) == 0 {
 			continue
 		}
-		node := nodeStruct{id: id}
+		node := nodeStruct{ID: id}
 		for _, cpu := range cpus {
 			if err := node.addCPU(root, cpu); err != nil {
 				return t, err
 			}
 		}
-		slices.SortFunc(node.ccds, func(a, b ccdStruct) int { return cmp.Compare(a.id, b.id) })
-		for _, ccd := range node.ccds {
-			slices.SortFunc(ccd.cores, func(a, b coreStruct) int { return cmp.Compare(a.id, b.id) })
-			for _, core := range ccd.cores {
-				if core.cpus[1] != noCPU {
+		slices.SortFunc(node.CCDs, func(a, b ccdStruct) int { return cmp.Compare(a.ID, b.ID) })
+		for _, ccd := range node.CCDs {
+			slices.SortFunc(ccd.Cores, func(a, b coreStruct) int { return cmp.Compare(a.ID, b.ID) })
+			for _, core := range ccd.Cores {
+				if core.CPUs[1] != NoCPU {
 					t.SMTon = true
 				}
 			}
@@ -168,7 +168,7 @@ func readTopology(root string) (TopologyStruct, error) {
 	if len(t.Nodes) == 0 {
 		return t, fmt.Errorf("no NUMA nodes with CPUs under %s", root)
 	}
-	slices.SortFunc(t.Nodes, func(a, b nodeStruct) int { return cmp.Compare(a.id, b.id) })
+	slices.SortFunc(t.Nodes, func(a, b nodeStruct) int { return cmp.Compare(a.ID, b.ID) })
 	return t, nil
 }
 
@@ -184,23 +184,23 @@ func (n *nodeStruct) addCPU(root string, cpu int) error {
 		return err
 	}
 
-	i := slices.IndexFunc(n.ccds, func(c ccdStruct) bool { return c.id == ccdID })
+	i := slices.IndexFunc(n.CCDs, func(c ccdStruct) bool { return c.ID == ccdID })
 	if i < 0 {
-		i = len(n.ccds)
-		n.ccds = append(n.ccds, ccdStruct{id: ccdID})
+		i = len(n.CCDs)
+		n.CCDs = append(n.CCDs, ccdStruct{ID: ccdID})
 	}
-	ccd := &n.ccds[i]
+	ccd := &n.CCDs[i]
 
-	j := slices.IndexFunc(ccd.cores, func(c coreStruct) bool { return c.id == coreID })
+	j := slices.IndexFunc(ccd.Cores, func(c coreStruct) bool { return c.ID == coreID })
 	if j < 0 {
-		ccd.cores = append(ccd.cores, coreStruct{id: coreID, cpus: [2]int{cpu, noCPU}})
+		ccd.Cores = append(ccd.Cores, coreStruct{ID: coreID, CPUs: [2]int{cpu, NoCPU}})
 		return nil
 	}
-	core := &ccd.cores[j]
-	if core.cpus[1] != noCPU {
+	core := &ccd.Cores[j]
+	if core.CPUs[1] != NoCPU {
 		return fmt.Errorf("cpu%d: core %d in ccd %d already has two cpus", cpu, coreID, ccdID)
 	}
-	core.cpus[1] = cpu
+	core.CPUs[1] = cpu
 	return nil
 }
 
@@ -267,11 +267,11 @@ func readCPUList(path string) ([]int, error) {
 
 // maxCPU returns the highest CPU number in the topology.
 func (t TopologyStruct) maxCPU() int {
-	highest := noCPU
+	highest := NoCPU
 	for _, node := range t.Nodes {
-		for _, ccd := range node.ccds {
-			for _, core := range ccd.cores {
-				highest = max(highest, core.cpus[0], core.cpus[1])
+		for _, ccd := range node.CCDs {
+			for _, core := range ccd.Cores {
+				highest = max(highest, core.CPUs[0], core.CPUs[1])
 			}
 		}
 	}

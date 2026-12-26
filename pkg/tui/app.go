@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/adivyoseph/ccd_htop/pkg/htop"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -38,8 +39,11 @@ func newApp() *tview.Application {
 		SetTextColor(tcell.ColorBlack)
 	header.SetBackgroundColor(tcell.ColorGreen)
 
+	summary := newSummaryView(htop.GetTopology())
+	go summary.refreshLoop(app)
+
 	pages := tview.NewPages().
-		AddPage(summaryItem, newPlaceholder("Summary"), true, true).
+		AddPage(summaryItem, summary, true, true).
 		AddPage(ccdItem, newPlaceholder("CCD"), true, false)
 
 	menu := newMenu(func(id string) {
@@ -50,6 +54,8 @@ func newApp() *tview.Application {
 		pages.SwitchToPage(id)
 	})
 	menu.Highlight(summaryItem)
+	// Clicking the menu must not take the scroll keys away from the view.
+	menu.SetFocusFunc(func() { app.SetFocus(pages) })
 
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		for _, item := range menuItems {
@@ -92,7 +98,7 @@ func newMenu(onSelect func(id string)) *tview.TextView {
 }
 
 // newPlaceholder returns an empty bordered view.
-// TODO: replace with the real summary and CCD views.
+// TODO: replace with the real CCD view.
 func newPlaceholder(name string) tview.Primitive {
 	return tview.NewBox().SetBorder(true).SetTitle(" " + name + " ")
 }
