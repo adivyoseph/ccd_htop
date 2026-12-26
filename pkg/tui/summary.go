@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,11 +20,17 @@ const (
 	// minCCDWidth fits a caption and "[100.0% 5000MHz]". CCDs that would get
 	// narrower than this wrap to another row.
 	minCCDWidth = 20
+
+	graphHeight = 4 // rows, as in htop
+	// maxHistory limits the samples kept per CCD. A graph column shows two.
+	maxHistory = 1000
 )
 
 type summaryCCD struct {
 	id   int
 	cpus []int // SMT siblings are adjacent
+	// history holds the average usage of cpus in percent, oldest first.
+	history []float64
 }
 
 type summaryNode struct {
@@ -31,7 +38,8 @@ type summaryNode struct {
 	ccds []summaryCCD
 }
 
-// summaryView shows a usage bar per CPU, grouped by NUMA node and CCD.
+// summaryView shows a usage bar per CPU, grouped by NUMA node and CCD, and a
+// graph of the average usage below each CCD.
 type summaryView struct {
 	*tview.Box
 	nodes  []summaryNode
@@ -73,10 +81,39 @@ func (v *summaryView) refreshLoop(app *tview.Application) {
 		app.QueueUpdateDraw(func() {
 			v.err = err
 			if err == nil {
-				v.meters = meters
+				v.addSample(meters)
 			}
 		})
 	}
+}
+
+// addSample shows meters and appends each CCD's average to its history.
+func (v *summaryView) addSample(meters []htop.CPUMeter) {
+	v.meters = meters
+	for _, node := range v.nodes {
+		for i := range node.ccds {
+			ccd := &node.ccds[i]
+			ccd.history = append(ccd.history, averageUsage(meters, ccd.cpus))
+			if extra := len(ccd.history) - maxHistory; extra > 0 {
+				ccd.history = slices.Delete(ccd.history, 0, extra)
+			}
+		}
+	}
+}
+
+// averageUsage returns the mean usage of the online CPUs among cpus.
+func averageUsage(meters []htop.CPUMeter, cpus []int) float64 {
+	sum, online := 0.0, 0
+	for _, cpu := range cpus {
+		if meters[cpu].Online {
+			sum += meters[cpu].Percent()
+			online++
+		}
+	}
+	if online == 0 {
+		return 0
+	}
+	return sum / float64(online)
 }
 
 // Draw implements tview.Primitive.
@@ -122,6 +159,17 @@ func (v *summaryView) Draw(screen tcell.Screen) {
 						v.drawMeter(screen, cx, sy, ccdWidth, cpu)
 					}
 				}
+				graphLine := line + 1 + len(ccd.cpus)
+				if sy, ok := visible(graphLine); ok && len(ccd.history) > 0 {
+					average := fmt.Sprintf("Avg %.1f%%", ccd.history[len(ccd.history)-1])
+					tview.Print(screen, average, cx, sy, ccdWidth, tview.AlignLeft, tcell.ColorTeal)
+				}
+				for j := range graphHeight {
+					if sy, ok := visible(graphLine + 1 + j); ok {
+						// Line up with the inside of the bars above.
+						drawGraphRow(screen, cx+4, sy, ccdWidth-5, j, ccd.history)
+					}
+				}
 			}
 			line += rowHeight(row)
 		}
@@ -157,7 +205,7 @@ func rowHeight(ccds []summaryCCD) int {
 	for _, ccd := range ccds {
 		most = max(most, len(ccd.cpus))
 	}
-	return most + 1 // the CCD title
+	return 1 + most + 1 + graphHeight // CCD title, CPUs, average, graph
 }
 
 // drawMeter draws one CPU in the style of htop's bar meter:
@@ -217,6 +265,43 @@ func (v *summaryView) drawMeter(screen tcell.Screen, x, y, width, cpu int) {
 		}
 	}
 	put(x+offset, string(bar[offset:]), plain.Foreground(tcell.ColorGray))
+}
+
+// Braille dots filling the left and right half of a cell up to a given height.
+var (
+	leftDots  = [...]rune{0, 0x40, 0x44, 0x46, 0x47}
+	rightDots = [...]rune{0, 0x80, 0xa0, 0xb0, 0xb8}
+)
+
+// drawGraphRow draws one row, counted from the top, of a 0-100% graph in the
+// style of htop's graph meter. The newest sample is at the right edge, each
+// column holds two samples, and at least one dot is always drawn.
+func drawGraphRow(screen tcell.Screen, x, y, width, row int, history []float64) {
+	const dotsPerRow = 4
+	const dots = graphHeight * dotsPerRow
+
+	// Number of dots, 0 to dotsPerRow, that sample i fills in this row.
+	below := (graphHeight - 1 - row) * dotsPerRow
+	fill := func(i int) int {
+		height := 1
+		if i >= 0 {
+			height = max(1, min(int(math.Round(history[i]/100*dots)), dots))
+		}
+		return max(0, min(height-below, dotsPerRow))
+	}
+
+	color := tcell.ColorTeal
+	if row == 0 {
+		color = tcell.ColorAqua // htop highlights the top row
+	}
+	style := tcell.StyleDefault.Background(tview.Styles.PrimitiveBackgroundColor).Foreground(color)
+	first := len(history) - 2*width // negative while the graph is filling up
+	for col := range width {
+		cell := leftDots[fill(first+2*col)] | rightDots[fill(first+2*col+1)]
+		if cell != 0 {
+			screen.SetContent(x+col, y, 0x2800+cell, nil, style)
+		}
+	}
 }
 
 // InputHandler scrolls the view when it does not fit the screen.
