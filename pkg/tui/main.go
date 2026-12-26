@@ -14,5 +14,8 @@ func Main() {
 		fmt.Fprintln(os.Stderr, "ccdview: htop init failed")
 		os.Exit(1)
 	}
-	fmt.Println("hello world")
+	if err := newApp().Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "ccdview:", err)
+		os.Exit(1)
+	}
 }
